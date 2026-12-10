@@ -284,6 +284,7 @@ class CBTCTeamTalk(tt.TeamTalk):
         from tempfile import TemporaryFile
         from youtube_service import (
             search_first, download_audio, start_audio_stream, temporary_audio_dir,
+            resolve_audio_url,
         )
         from player import play_mp3
 
@@ -347,6 +348,16 @@ class CBTCTeamTalk(tt.TeamTalk):
                         print(f"Onbellek oynatma hatasi: {cache_exc}", flush=True)
                     finally:
                         self.audio_cache.release(video["id"])
+                if not played and not track_event.is_set() and not stop_event.is_set():
+                    audio_url = resolve_audio_url(video["id"])
+                    if audio_url and not track_event.is_set() and not stop_event.is_set():
+                        try:
+                            played = play_mp3(
+                                self, audio_url, self.music_volume, track_event,
+                                on_first_audio=announce_playing,
+                            )
+                        except Exception as direct_exc:
+                            print(f"Dogrudan ses oynatma hatasi: {direct_exc}", flush=True)
                 if not played and not track_event.is_set() and not stop_event.is_set():
                     with TemporaryFile() as stream_errors:
                         try:

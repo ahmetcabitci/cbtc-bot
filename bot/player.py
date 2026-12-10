@@ -160,7 +160,8 @@ def play_mp3(teamtalk, filename, volume=100, stop_event=None, source_process=Non
         block_size = pcm_block_size(48000, 2, duration_ms=40)
         for pcm_data in read_pcm_blocks(
             process, block_size, stop_event,
-            startup_timeout=25 if source_process is not None else None,
+            startup_timeout=(25 if source_process is not None else
+                             8 if str(filename).startswith("https://") else None),
         ):
             if stop_event is not None and stop_event.is_set():
                 print("Muzik durdurma sinyali alindi.", flush=True)

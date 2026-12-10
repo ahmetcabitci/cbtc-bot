@@ -16,6 +16,7 @@ YOUTUBE_DIR = PROJECT_DIR / "youtube"
 _search_lock = threading.Lock()
 _search_process = None
 _search_cache = OrderedDict()
+_direct_disabled_until = 0.0
 _CACHE_SECONDS = 300
 _CACHE_LIMIT = 32
 
@@ -107,6 +108,45 @@ def _search_once(query):
         if line.startswith("CBTC_RESULT="):
             return json.loads(line.removeprefix("CBTC_RESULT="))
     raise YouTubeError("YouTube aramasi sonuc vermedi.")
+
+
+def resolve_audio_url(video_id, timeout=6):
+    """Acik YouTube.js surecinden dogrudan ses adresini hizli yoldan iste."""
+    global _search_process, _direct_disabled_until
+    if len(video_id) != 11 or not all(c.isalnum() or c in "-_" for c in video_id):
+        return None
+    if time.monotonic() < _direct_disabled_until:
+        return None
+    started = time.monotonic()
+    with _search_lock:
+        process = _search_process
+        if process is None or process.poll() is not None:
+            return None
+        try:
+            process.stdin.write(json.dumps({"op": "audio_url", "id": video_id}) + "\n")
+            process.stdin.flush()
+            ready, _, _ = select.select([process.stdout], [], [], timeout)
+            if not ready:
+                raise TimeoutError("Ses adresi zamaninda gelmedi.")
+            line = process.stdout.readline().strip()
+            if line.startswith("CBTC_URL="):
+                url = json.loads(line.removeprefix("CBTC_URL="))
+                if isinstance(url, str) and url.startswith("https://"):
+                    print(f"Dogrudan ses adresi suresi: {time.monotonic() - started:.2f} saniye", flush=True)
+                    return url
+            if line.startswith("CBTC_ERROR="):
+                print(f"Dogrudan ses adresi kullanilamadi: {json.loads(line.removeprefix('CBTC_ERROR='))}", flush=True)
+                _direct_disabled_until = time.monotonic() + 120
+                return None
+            raise YouTubeError("Ses adresi sureci gecersiz yanit verdi.")
+        except (OSError, ValueError, TimeoutError, YouTubeError) as exc:
+            print(f"Dogrudan ses adresi hatasi: {exc}", flush=True)
+            _direct_disabled_until = time.monotonic() + 120
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            _search_process = None
+            return None
 
 
 def download_audio(video_id, target_dir, cancel_event=None):
