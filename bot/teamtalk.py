@@ -31,6 +31,8 @@ class CBTCTeamTalk(tt.TeamTalk):
         self.playlist = []
         self.current_index = None
         self.track_stop_event = None
+        from audio_cache import AudioCache
+        self.audio_cache = AudioCache()
         self.navigation_delta = 0
         self.navigation_pending = False
         self.navigation_lock = threading.Lock()
@@ -324,25 +326,41 @@ class CBTCTeamTalk(tt.TeamTalk):
                         announced = True
                         self.current_track = video
                         self.update_music_status(title, request_id=request_id)
+                        if index + 1 < len(videos):
+                            self.audio_cache.prefetch(videos[index + 1]["id"], stop_event)
+                        self.audio_cache.prefetch(video["id"], stop_event)
                         print(f"İlk ses hazırlama süresi: {time.monotonic() - track_started:.2f} saniye", flush=True)
                         if index == 0 and not initial_audio_announced:
                             initial_audio_announced = True
                             self.send_private_message(user_id, f"Çalınıyor: {title}")
 
                 played = False
-                with TemporaryFile() as stream_errors:
+                cached_audio = self.audio_cache.acquire(video["id"])
+                if cached_audio is not None:
                     try:
-                        source = start_audio_stream(video["id"], stream_errors)
+                        print(f"Onbellekten oynatiliyor: {video['id']}", flush=True)
                         played = play_mp3(
-                            self, None, self.music_volume, track_event,
-                            source_process=source,
+                            self, cached_audio, self.music_volume, track_event,
                             on_first_audio=announce_playing,
                         )
-                    except Exception as stream_exc:
-                        print(f"YouTube akış hatası: {stream_exc}", flush=True)
-                    if not played:
-                        stream_errors.seek(0)
-                        print("YouTube akış çıktısı:", stream_errors.read().decode(errors="replace")[-700:], flush=True)
+                    except Exception as cache_exc:
+                        print(f"Onbellek oynatma hatasi: {cache_exc}", flush=True)
+                    finally:
+                        self.audio_cache.release(video["id"])
+                if not played and not track_event.is_set() and not stop_event.is_set():
+                    with TemporaryFile() as stream_errors:
+                        try:
+                            source = start_audio_stream(video["id"], stream_errors)
+                            played = play_mp3(
+                                self, None, self.music_volume, track_event,
+                                source_process=source,
+                                on_first_audio=announce_playing,
+                            )
+                        except Exception as stream_exc:
+                            print(f"YouTube akış hatası: {stream_exc}", flush=True)
+                        if not played:
+                            stream_errors.seek(0)
+                            print("YouTube akış çıktısı:", stream_errors.read().decode(errors="replace")[-700:], flush=True)
 
                 if stop_event.is_set() or request_id != self.music_request_id:
                     return
